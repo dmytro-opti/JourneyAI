@@ -1,30 +1,63 @@
-using MediatR;
-using TravellerAI.Core.Interfaces;
+using Microsoft.EntityFrameworkCore;
+using VinnEatSpot.ViewModels;
 
-namespace TravellerAI.Core.Features.BuildJourneyCommand;
+namespace VinnEatSpot.Handlers;
 
-public class BuildJourneyCommandHandler : IRequestHandler<BuildJourneyCommand, Unit>
+public class SearchCommandHandler
 {
-    private readonly IBudgetService _budgetService;
-    private readonly IJourneyService _journeyService;
-    private readonly IUserService _userService;
-    
-    public BuildJourneyCommandHandler(IUserService userService, IBudgetService budgetService, IJourneyService journeyService)
-    {
-        _userService = userService;
-        _budgetService = budgetService;
-        _journeyService = journeyService;
-    }
-    
-    public async Task<Unit> Handle(BuildJourneyCommand command, CancellationToken cancellationToken)
-    {
-        var user = await _userService.GetUser(command.UserId);
-        var journeyData = await _journeyService.GetJourneyData(command.JourneyId);
-        var journeyHotels = await _journeyService.GetHotels(command.JourneyId);
-        var journeyLocations = await _journeyService.GetLocations(command.JourneyId);
-        var budget = await _budgetService.CalculateBudget(command.UserId, command.JourneyId);
-        await _journeyService.Build(new Guid(), new Guid(), command.UserId, command.JourneyId);
+    private readonly AppDbContext _dbContext;
 
-        return Unit.Value;
+    public SearchCommandHandler(AppDbContext dbContext)
+    {
+        _dbContext = dbContext;
+    }
+
+    // Accepts the composite SearchViewModel directly from the controller
+    public async Task<List<SearchResultViewModel>> HandleAsync(SearchViewModel model)
+    {
+        var query = _dbContext.Institutions
+            .Include(i => i.Rating)
+            .Include(i => i.Price)
+            .Include(i => i.Menu)
+            .AsQueryable();
+
+        // 1. Text Search Filter
+        if (!string.IsNullOrWhiteSpace(model.Keyword))
+        {
+            var keyword = model.Keyword.ToLower();
+            query = query.Where(i =>
+                i.Name.ToLower().Contains(keyword) ||
+                i.Menu.Any(m => m.DishName.ToLower().Contains(keyword)));
+        }
+
+        // 2. Extracted values from the nested FilterViewModel
+        if (model.Filter.MinRating.HasValue)
+        {
+            query = query.Where(i => i.Rating.OverallScore >= model.Filter.MinRating.Value);
+        }
+
+        if (model.Filter.MaxPrice.HasValue)
+        {
+            query = query.Where(i => i.Price.AverageAmount <= model.Filter.MaxPrice.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(model.Filter.CityName))
+        {
+            query = query.Where(i => i.City.Name == model.Filter.CityName);
+        }
+
+        // 3. Mapping directly to the UI-ready SearchResultViewModel
+        return await query
+            .Select(i => new SearchResultViewModel
+            {
+                InstitutionId = i.Id,
+                Name = i.Name,
+                Description = i.Description,
+                OverallRating = i.Rating.OverallScore,
+                AverageCheck = i.Price.AverageAmount,
+                Latitude = i.Place.Latitude,
+                Longitude = i.Place.Longitude
+            })
+            .ToListAsync();
     }
 }

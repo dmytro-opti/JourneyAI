@@ -1,8 +1,9 @@
-﻿using System;
+﻿using TravellerAI.Domain.Models; // Maps to the Filter.cs you already have in Domain
 
-public class Class1
+namespace TravellerAI.Core.SearchCommand;   
+
+public class SearchCommand
 {
-	public Class1()
-	{
-	}
+    public string? Keyword { get; set; }
+    public Filter? Filter { get; set; }
 }
